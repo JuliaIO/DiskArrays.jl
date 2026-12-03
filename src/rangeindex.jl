@@ -41,6 +41,8 @@ end
 Base.minimum(i::RangeIndex) = first(first(i.ranges))
 Base.maximum(i::RangeIndex) = last(last(i.ranges))
 Base.extrema(i::RangeIndex) = (minimum(i), maximum(i))
+# Sorted and non-overlapping, so every entry is distinct.
+numdistinct(i::RangeIndex) = numind(i)
 Base.show(io::IO, i::RangeIndex) = print(io, "RangeIndex(", join(i.ranges, ", "), ")")
 Base.show(io::IO, ::MIME"text/plain", i::RangeIndex) = show(io, i)
 Base.checkindex(::Type{Bool}, inds::AbstractUnitRange, i::RangeIndex) =

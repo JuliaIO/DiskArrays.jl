@@ -116,39 +116,6 @@ function getindex_disk_nobatch!(out::Union{Nothing,AbstractArray}, a::AbstractAr
     return outputarray
 end
 
-# The number of distinct positions an index selects. Repeated indices are
-# counted once, with a bitmap over their span:
-numdistinct(ind::AbstractArray{Bool}) = numind(ind)
-function numdistinct(ind::AbstractArray{<:Integer})
-    (isempty(ind) || ind isa AbstractRange) && return length(ind)
-    lo, hi = extrema(ind)
-    seen = falses(hi - lo + 1)
-    for i in ind
-        seen[i - lo + 1] = true
-    end
-    return count(seen)
-end
-function numdistinct(ind::AbstractArray{CartesianIndex{N}}) where {N}
-    isempty(ind) && return 0
-    lo, hi = extrema(ind)
-    seen = falses((hi - lo + oneunit(lo)).I)
-    for i in ind
-        seen[(i - lo + oneunit(lo)).I...] = true
-    end
-    return count(seen)
-end
-
-# A block can be written without reading it first only if the indices select
-# every element in their span, otherwise the elements between them would be
-# written back uninitialized. Fewer indices than the span cannot cover it, so
-# the bitmap is only built when they could, which bounds its size by their
-# number. Callers skip empty blocks, whose indices can span any size:
-function needs_read_before_write(ind)
-    s = span(ind)
-    return numind(ind) < s || numdistinct(ind) < s
-end
-needs_read_before_write(::Union{Colon,Integer}) = false
-
 """
     setindex_disk!(A::AbstractArray, v, i...)
 

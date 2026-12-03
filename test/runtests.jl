@@ -360,6 +360,19 @@ end
     @test DiskArrays.has_chunk_gap(10, [1, 8, 30]) == true
     @test DiskArrays.is_sparse_index([1:10; 40:50]; density_threshold=0.5) == true
     @test DiskArrays.is_sparse_index([1:10; 40:50]; density_threshold=0.1) == false
+    @test DiskArrays.numdistinct([1, 1, 3]) == 2
+    @test DiskArrays.numdistinct([1, 2, 3]) == 3
+    @test DiskArrays.numdistinct(1:2:5) == 3
+    @test DiskArrays.numdistinct(trues(2, 2)) == 4
+    @test DiskArrays.numdistinct(CartesianIndex.([(1, 1), (1, 1), (2, 2)])) == 2
+    @test DiskArrays.numdistinct(DiskArrays.RangeIndex(1:3)) == 3
+    @test DiskArrays.needs_read_before_write([1, 1, 3])
+    @test !DiskArrays.needs_read_before_write([1, 2, 1])
+    @test !DiskArrays.needs_read_before_write(1:3)
+    @test DiskArrays.needs_read_before_write(1:2:5)
+    @test !DiskArrays.needs_read_before_write(1)
+    @test !DiskArrays.needs_read_before_write(:)
+    @test !DiskArrays.needs_read_before_write(DiskArrays.RangeIndex(1:3))
 end
 
 @testset "AbstractDiskArray getindex" begin
