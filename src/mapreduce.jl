@@ -89,7 +89,11 @@ for fname in (:sum, :prod, :all, :any, :minimum, :maximum)
 
         function $(fnamedef)(f, a::AbstractDiskArray; dims=:)
             if dims === Colon()
-                $fname(eachchunk(a)) do chunk
+                chunks = eachchunk(a)
+                # Without chunks there is nothing to reduce over, so do as Base
+                # does for an empty array:
+                isempty(chunks) && return $fname(f, eltype(a)[])
+                $fname(chunks) do chunk
                     $fname(f, a[chunk...])
                 end
             else
@@ -103,7 +107,7 @@ end
 Base.count(v::AbstractDiskArray) = count(identity, v::AbstractDiskArray)
 Base.count(f, v::AbstractDiskArray) = diskarrays_count_impl(f, v, get_backend(v))
 function diskarrays_count_impl(f, v::AbstractDiskArray, ::ComputeBackend)
-    sum(eachchunk(v)) do chunk
+    sum(eachchunk(v); init=0) do chunk
         count(f, v[chunk...])
     end
 end
@@ -111,7 +115,9 @@ end
 Base.unique(v::AbstractDiskArray) = unique(identity, v)
 Base.unique(f, v::AbstractDiskArray) = diskarrays_unique_impl(f, v, get_backend(v))
 function diskarrays_unique_impl(f, v::AbstractDiskArray, ::ComputeBackend)
-    reduce((unique(f, v[c...]) for c in eachchunk(v))) do acc, u
+    chunks = eachchunk(v)
+    isempty(chunks) && return eltype(v)[]
+    reduce((unique(f, v[c...]) for c in chunks)) do acc, u
         unique!(f, append!(acc, u))
     end
 end
