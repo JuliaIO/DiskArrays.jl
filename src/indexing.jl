@@ -158,7 +158,7 @@ function setindex_disk_batch!(a::AbstractArray, values::AbstractArray, i)
         transfer_results_write!(values, temparray, output_indices, temparray_indices)
         # Maybe view the array if we only need a subset
         vtemparray = maybeshrink(temparray, data_indices)
-        if any(ind -> is_sparse_index(ind; density_threshold=1.0), temparray_indices)
+        if !isempty(vtemparray) && any(needs_read_before_write, temparray_indices)
             readblock!(a, vtemparray, data_indices...)
             transfer_results_write!(values, temparray, output_indices, temparray_indices)
         end
@@ -182,7 +182,7 @@ function setindex_disk_nobatch!(a::AbstractArray, values::AbstractArray, i)
     else # :noalign
         # Blocks don't match, may need to read from `a` to `temparray` to fill gaps in the values
         temparray = Array{eltype(a)}(undef, indices.temparray_size...)
-        if any(ind -> is_sparse_index(ind; density_threshold=1.0), indices.temparray_indices)
+        if !isempty(temparray) && any(needs_read_before_write, indices.temparray_indices)
             # We have some sparse indexing pattern and are not in a batch situation, so
             # we need to read before writing.
             # This check could be optimized away in some cases, when writing unit ranges etc, 
