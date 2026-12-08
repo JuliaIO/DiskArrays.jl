@@ -98,21 +98,46 @@ end
 # Return true for all multidimensional indices for now, could be optimised in the future
 has_chunk_gap(chunksize, ids) = true
 
+# Shape and size of the hyperrectangle spanned by the indices from `lo` to `hi`
+_span_shape(lo::Integer, hi) = (1 - (lo - hi),)
+_span_shape(lo::CartesianIndex, hi) = (hi - lo + oneunit(lo)).I
+_span_size(lo, hi) = prod(_span_shape(lo, hi))
+
 # Compute the number of possible indices in the hyperrectangle
 function span(a::AbstractArray{<:Integer})
-    iszero(length(a)) ? 0 : 1 - (-(extrema(a)...))
+    iszero(length(a)) ? 0 : _span_size(extrema(a)...)
 end
 function span(a::AbstractArray{CartesianIndex{N}}) where {N}
     # Indices without dimensions have no axis that could be empty in the block
     # that is read or written, so an empty selection of them is not supported
     N > 0 && isempty(a) && return 0
-    minind, maxind = extrema(a)
-    prod((maxind - minind + oneunit(minind)).I)
+    return _span_size(extrema(a)...)
 end
 span(a::AbstractArray{Bool}) = span(view(CartesianIndices(size(a)), a))
 # The number of indices to actually be read
 numind(a::AbstractArray{Bool}) = sum(a)
 numind(a::Union{AbstractArray{<:Integer},AbstractArray{<:CartesianIndex}}) = length(a)
+# The number of distinct positions an index selects. Repeated indices count
+# once, with a bitmap over their span:
+numdistinct(a::AbstractArray{Bool}) = numind(a)
+function numdistinct(a::AbstractArray{<:Integer})
+    (isempty(a) || a isa AbstractRange) && return numind(a)
+    lo, hi = extrema(a)
+    seen = falses(_span_shape(lo, hi))
+    for i in a
+        seen[i-lo+1] = true
+    end
+    return count(seen)
+end
+function numdistinct(a::AbstractArray{CartesianIndex{N}}) where {N}
+    isempty(a) && return 0
+    lo, hi = extrema(a)
+    seen = falses(_span_shape(lo, hi))
+    for i in a
+        seen[(i-lo+oneunit(lo)).I...] = true
+    end
+    return count(seen)
+end
 
 # a view on a FillArray has non-numerical ids
 is_sparse_index(ids::Union{Colon,Integer}; density_threshold=0.5) = false
@@ -121,6 +146,16 @@ function is_sparse_index(ids; density_threshold=0.5)
     indexdensity = numind(ids) / span(ids)
     return indexdensity < density_threshold
 end
+
+# A write can skip the read only if the indices cover every position in their
+# span. A shorter index list cannot cover it, so the bitmap is only built when
+# it could, which bounds its size by the number of indices. Callers skip empty
+# blocks, whose indices can span any size:
+function needs_read_before_write(a)
+    s = span(a)
+    return numind(a) < s || numdistinct(a) < s
+end
+needs_read_before_write(::Union{Colon,Integer}) = false
 
 function find_subranges_sorted(inds, allow_steprange=false)
     T = allow_steprange ? Union{UnitRange{Int},StepRange{}} : UnitRange{Int}

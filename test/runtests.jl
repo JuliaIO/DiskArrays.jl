@@ -168,6 +168,24 @@ function test_setindex(a)
     @test setindex_count(a) == 8
     a[CartesianIndex(1, 1, 1)] = -10
     @test trueparent(a)[1, 1, 1] == -10
+    # Repeated indices do not cover their span, so the block has to be read
+    # before it is written back, and the last assignment wins:
+    a[1:3, 1, 1] = [101, 102, 103]
+    reads = getindex_count(a)
+    a[[1, 1, 3], 1, 1] = [1, 2, 3]
+    @test trueparent(a)[1:3, 1, 1] == [2, 102, 3]
+    @test getindex_count(a) > reads
+    # Repeated indices that still select every element in their span need no read:
+    reads = getindex_count(a)
+    a[[1, 2, 1], 1, 1] = [1, 2, 3]
+    @test trueparent(a)[1:2, 1, 1] == [3, 2]
+    @test getindex_count(a) == reads
+    # A mask that selects every element in its span needs no read either:
+    m = falses(4, 5, 1)
+    m[1:3, 1:2, 1] .= true
+    a[m] = 11:16
+    @test trueparent(a)[1:3, 1:2, 1] == reshape(11:16, 3, 2)
+    @test getindex_count(a) == reads
 end
 
 function test_view(a)
@@ -381,6 +399,19 @@ end
     @test DiskArrays.has_chunk_gap(10, [1, 8, 30]) == true
     @test DiskArrays.is_sparse_index([1:10; 40:50]; density_threshold=0.5) == true
     @test DiskArrays.is_sparse_index([1:10; 40:50]; density_threshold=0.1) == false
+    @test DiskArrays.numdistinct([1, 1, 3]) == 2
+    @test DiskArrays.numdistinct([1, 2, 3]) == 3
+    @test DiskArrays.numdistinct(1:2:5) == 3
+    @test DiskArrays.numdistinct(trues(2, 2)) == 4
+    @test DiskArrays.numdistinct(CartesianIndex.([(1, 1), (1, 1), (2, 2)])) == 2
+    @test DiskArrays.numdistinct(DiskArrays.RangeIndex(1:3)) == 3
+    @test DiskArrays.needs_read_before_write([1, 1, 3])
+    @test !DiskArrays.needs_read_before_write([1, 2, 1])
+    @test !DiskArrays.needs_read_before_write(1:3)
+    @test DiskArrays.needs_read_before_write(1:2:5)
+    @test !DiskArrays.needs_read_before_write(1)
+    @test !DiskArrays.needs_read_before_write(:)
+    @test !DiskArrays.needs_read_before_write(DiskArrays.RangeIndex(1:3))
 end
 
 @testset "AbstractDiskArray getindex" begin
@@ -401,6 +432,17 @@ end
             test_setindex(a)
         end
     end
+    # Repeated indices in a write that is split into batches:
+    for batchstrategy in (DiskArrays.ChunkRead(), DiskArrays.SubRanges())
+        b = AccessCountDiskArray(fill(102, 16); chunksize=(4,), batchstrategy)
+        b[CartesianIndex.([1, 1, 3, 16])] = 1:4
+        @test trueparent(b) == [2; 102; 3; fill(102, 12); 4]
+        @test getindex_log(b) == [(1:3,)]
+    end
+    # Nothing is read for an empty write, whatever the other indices span:
+    e = AccessCountDiskArray(zeros(Int, 4, 0); chunksize=(2, 1))
+    e[[1, 4], Int[]] = zeros(Int, 2, 0)
+    @test getindex_count(e) == 0
 end
 
 @testset "Zerodimensional" begin
@@ -577,12 +619,33 @@ end
         d .= 1:26
         @test d == 1:26
         @test c == 20:26
+        # arrays whose chunk grid has an offset keep their chunks:
+        t1 = DiskArrays.mockchunks(collect(1:7), GridChunks(RegularChunks(4, 1, 7)))
+        t2 = DiskArrays.mockchunks(collect(8:14), GridChunks(RegularChunks(4, 1, 7)))
+        @test vcat(t1, t2) == 1:14
+        @test collect(eachchunk(vcat(t1, t2)).chunks[1]) == [1:3, 4:7, 8:10, 11:14]
     end
 
     @testset "cat with zero-length parts" begin
         a = AccessCountDiskArray(collect(1:2); chunksize=(2,))
         e = AccessCountDiskArray(Int[]; chunksize=(2,))
         @test cat(e, a, e, a; dims=1) == [1, 2, 1, 2]
+        n = AccessCountDiskArray(collect(1:10); chunksize=(4,))
+        @test vcat(e, e) == Int[]
+        @test vcat(e, n) == vcat(n, e) == 1:10
+        @test eachchunk(vcat(e, n)) == eachchunk(vcat(n, e)) == eachchunk(n)
+        ei = DiskArrays.mockchunks(Int[], GridChunks(IrregularChunks(; chunksizes=Int[])))
+        @test vcat(ei, n) == vcat(n, ei) == 1:10
+        @test eachchunk(vcat(ei, n)) == eachchunk(vcat(n, ei)) == eachchunk(n)
+        m0 = ChunkedDiskArray(zeros(Int, 2, 0); chunksize=(2, 1))
+        m = ChunkedDiskArray(collect(reshape(1:6, 2, 3)); chunksize=(2, 2))
+        @test hcat(m0, m0) == zeros(Int, 2, 0)
+        @test hcat(m0, m) == hcat(m, m0) == m
+        @test cat(m, m0, m; dims=2) == repeat(collect(m), 1, 2)
+        c = vcat(n, e, a)
+        c[:] = 12:-1:1
+        @test c[:] == 12:-1:1
+        @test getindex_count(e) == setindex_count(e) == 0
     end
 
     @testset "ConcatDiskArray works for mixed element types" begin
