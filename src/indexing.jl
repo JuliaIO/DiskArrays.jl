@@ -21,6 +21,11 @@ _flatten1(a) = _flatten(first(a), Base.tail(a))
 _flatten(r, a) = _flatten((r..., first(a)...), Base.tail(a))
 _flatten(r, ::Tuple{}) = r
 
+# Positional indices can be checked against the array axes before dispatch.
+const PositionalIndex = Union{
+    Integer, Colon, CartesianIndex, AbstractArray{<:Union{Integer,CartesianIndex}}, ChunkIndex
+}
+
 """
     getindex_disk(a::AbstractArray, i...)
 
@@ -54,7 +59,13 @@ function getindex_disk(a::AbstractArray, i::Integer)
     # Return the only value
     return only(outputarray)
 end
-getindex_disk(a::AbstractArray, i...) = getindex_disk!(nothing, a, i...)
+@inline function getindex_disk(a::AbstractArray, i...)
+    # A custom tuple reaching the default implementation still needs validation.
+    Base.@boundscheck if !(i isa Tuple{Vararg{PositionalIndex}})
+        checkbounds(a, i...)
+    end
+    return getindex_disk!(nothing, a, i...)
+end
 getindex_disk(a::AbstractArray, i::ChunkIndex{<:Any,OneBasedChunks}) =
     a[eachchunk(a)[i.I]...]
 getindex_disk(a::AbstractArray, i::ChunkIndex{<:Any,OffsetChunks}) =
@@ -310,7 +321,9 @@ macro implement_getindex(t)
         DiskArrays.isdisk(::Type{<:$t}) = true
         
         Base.@propagate_inbounds function Base.getindex(a::$t, i...) 
-            Base.@boundscheck checkbounds(a, i...)
+            Base.@boundscheck if i isa Tuple{Vararg{PositionalIndex}}
+                checkbounds(a, i...)
+            end
             return getindex_disk(a, i...)
         end
 
