@@ -105,6 +105,26 @@ function test_getindex(a)
     end
 end
 
+struct LastInFirstDimension end
+struct UnknownDiskIndex end
+
+DiskArrays.getindex_disk(a::AccessCountDiskArray, ::LastInFirstDimension, rest...) =
+    a[last(axes(a, 1)), rest...]
+DiskArrays.getindex_disk(a::AccessCountDiskArray, coordinate::Float64) =
+    a[round(Int, coordinate / 10)]
+
+@testset "Custom getindex_disk indices" begin
+    a = AccessCountDiskArray([10, 20, 30]; chunksize=(2,))
+    @test a[LastInFirstDimension()] == 30
+    @test a[20.0] == 20
+    @test_throws ArgumentError a[UnknownDiskIndex()]
+
+    data = reshape(1:6, 3, 2)
+    m = AccessCountDiskArray(data; chunksize=(2, 1))
+    @test m[LastInFirstDimension(), :] == data[end, :]
+    @test_throws BoundsError m[LastInFirstDimension(), 3]
+end
+
 function test_setindex(a)
     a[CartesianIndex(1, 1), 1] = 1
     a[1, 2] = 2
