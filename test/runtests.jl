@@ -416,6 +416,56 @@ end
     @test a[] == 6
 end
 
+# https://github.com/JuliaIO/DiskArrays.jl/issues/290
+# A backend can return an iterator of rectangles instead of a GridChunks.
+struct VecIteratorChunks{T,N,A<:AbstractArray{T,N}} <: AbstractDiskArray{T,N}
+    store::A
+end
+Base.size(a::VecIteratorChunks) = size(a.store)
+function DiskArrays.eachchunk(a::VecIteratorChunks)
+    return (CartesianIndices(c) for c in eachchunk(a.store))
+end
+function DiskArrays.readblock!(a::VecIteratorChunks, out, r::AbstractUnitRange...)
+    return DiskArrays.readblock!(a.store, out, r...)
+end
+function DiskArrays.writeblock!(a::VecIteratorChunks, src, r::AbstractUnitRange...)
+    return DiskArrays.writeblock!(a.store, src, r...)
+end
+
+@testset "vec of a disk array" begin
+    values = reshape(collect(1:40), 10, 2, 2)
+    a = AccessCountDiskArray(copy(values); chunksize=(3, 1, 1))
+    v = vec(a)
+    @test size(v) == (40,)
+    DiskArrays.readblock!(v, Int[], 2:1)
+    DiskArrays.writeblock!(v, Int[], 2:1)
+    @test getindex_count(a) == 0
+    @test setindex_count(a) == 0
+    @test v[9:12] == 9:12
+    @test sum(r -> prod(length, r), getindex_log(a)) == 4
+    @test v[:] == vec(values)
+
+    view(v, 9:12) .= -1
+    vec(values)[9:12] .= -1
+    @test parent(a) == values
+    @test view(v, 9:12, 1)[:] == vec(values)[9:12]
+    @test_throws BoundsError view(v, 9:12, 2)
+    parent(a)[1, 1, 2] = 71
+    @test v[21:21] == [71]
+    @test vec(view(a, :, 1, :))[:] == vec(view(parent(a), :, 1, :))
+    @test isempty(vec(ChunkedDiskArray(zeros(Int, 0, 2); chunksize=(1, 1)))[:])
+    @test vec(ChunkedDiskArray(fill(8)))[:] == [8]
+
+    vi = vec(VecIteratorChunks(a))
+    reference = vec(copy(parent(a)))
+    @test vi[9:12] == reference[9:12]
+    vi[9:8:33] = view(vi, 1:8:25)
+    reference[9:8:33] = reference[1:8:25]
+    @test vi[:] == reference
+    DiskArrays.writeblock!(vi, view(vi, length(vi):-1:1), 1:length(vi))
+    @test vec(parent(a)) == reverse(reference)
+end
+
 # https://github.com/JuliaIO/DiskArrays.jl/issues/285
 @testset "basic array ops work for 0-dimensional arrays" begin
     @testset "Int" begin
