@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+- `vec` of a multidimensional disk array now returns a writable vector sharing its storage.
 - `cat`, `vcat` and `hcat` with zero-length arrays in any position no longer throw, keep
   the chunks of the non-empty arrays and never read from or write to the empty ones
 - `cat`, `vcat` and `hcat` of arrays whose chunk grid has an offset keep the chunks of
